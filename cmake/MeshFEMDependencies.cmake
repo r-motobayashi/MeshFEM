@@ -29,19 +29,21 @@ find_package(Threads REQUIRED) # provides Threads::Threads
 # Boost library
 if(NOT TARGET meshfem::boost)
     # Try to use system boost; downloading it with cmake-boost downloads around 800MB of stuff...
-    find_package(Boost 1.54 COMPONENTS filesystem system program_options QUIET)
+    find_package(Boost 1.54 COMPONENTS filesystem program_options QUIET)
     if (NOT Boost_FOUND)
         include(boost)
     endif()
 
     add_library(meshfem_boost INTERFACE)
     add_library(meshfem::boost ALIAS meshfem_boost)
-    if(TARGET Boost::filesystem AND TARGET Boost::system AND TARGET Boost::program_options)
+    if(TARGET Boost::filesystem AND TARGET Boost::program_options)
         target_link_libraries(meshfem_boost INTERFACE
             Boost::filesystem
-            Boost::system
             Boost::program_options
         )
+        if(TARGET Boost::system)
+            target_link_libraries(meshfem_boost INTERFACE Boost::system)
+        endif()
     else()
         # When CMake and Boost versions are not in sync, imported targets may not be available... (sigh)
         target_include_directories(meshfem_boost SYSTEM INTERFACE ${Boost_INCLUDE_DIRS})
@@ -57,6 +59,9 @@ if(NOT TARGET Catch2::Catch2 AND (CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR))
 endif()
 
 # Eigen3 library
+if(NOT TARGET Eigen3::Eigen)
+    find_package(Eigen3 3.3 QUIET NO_MODULE)
+endif()
 if(NOT TARGET Eigen3::Eigen)
     add_library(meshfem_eigen INTERFACE)
     meshfem_download_eigen()
