@@ -113,8 +113,11 @@ class MaterialLibrary:
         return self._mangledMaterialName(isGhost, useVertexColors, textureMapDataTex)
 
     def __del__(self):
-        for k, mat in self.materials.items():
-            mat.close()
+        try:
+            for k, mat in getattr(self, 'materials', {}).items():
+                mat.close()
+        except Exception:
+            pass
 
 # I couldn't get an async/await solution to work (awaiting
 # an ipywidgdet event captured with an observe callback
@@ -586,35 +589,38 @@ class PythreejsViewerBase(ViewerBase):
             oldMesh.close()
 
     def __del__(self):
-        # Clean up resources
-        self.__cleanMeshes(self.ghostMeshes)
+        try:
+            # Clean up resources
+            self.__cleanMeshes(self.ghostMeshes)
 
-        if ((self.superView is not None) and (self.superView != -1)):
-            self.superView.removeSubview(self)
+            if ((self.superView is not None) and (self.superView != -1)):
+                self.superView.removeSubview(self)
 
-        # If vectorFieldMesh, wireframeMesh, or pointsMesh exist but are hidden, add them to the meshes group for cleanup
-        for m in [self.vectorFieldMesh, self.wireframeMesh, self.pointsMesh]:
-            if (m is not None) and (m not in self.meshes.children):
-                self.meshes.add(m)
-        self.__cleanMeshes(self.meshes)
+            # If vectorFieldMesh, wireframeMesh, or pointsMesh exist but are hidden, add them to the meshes group for cleanup
+            for m in [self.vectorFieldMesh, self.wireframeMesh, self.pointsMesh]:
+                if (m is not None) and (m not in self.meshes.children):
+                    self.meshes.add(m)
+            self.__cleanMeshes(self.meshes)
 
-        if (self.cachedWireframeMaterial is not None): self.cachedWireframeMaterial.close()
-        if (self.cachedPointsMaterial    is not None): self.cachedPointsMaterial.close()
+            if (self.cachedWireframeMaterial is not None): self.cachedWireframeMaterial.close()
+            if (self.cachedPointsMaterial    is not None): self.cachedPointsMaterial.close()
 
-        # Also clean up our stashed buffer attributes (these are guaranteed not
-        # to be attached to the geometry that was already cleaned up).
-        for k, v in self.bufferAttributeStash.items():
-            v.close()
+            # Also clean up our stashed buffer attributes (these are guaranteed not
+            # to be attached to the geometry that was already cleaned up).
+            for k, v in self.bufferAttributeStash.items():
+                v.close()
 
-        if self.superView is None:
-            # We need to explicitly close the widgets we generated or they will
-            # remain open in the frontend and backend, leaking memory (due to the
-            # global widget registry).
-            # https://github.com/jupyter-widgets/ipywidgets/issues/1345
-            import ipywidget_embedder
-            ds = ipywidget_embedder.dependency_state(self.renderer)
-            keys = list(ds.keys())
-            for k in keys:
-                ipywidgets.Widget.widgets[k].close()
+            if self.superView is None:
+                # We need to explicitly close the widgets we generated or they will
+                # remain open in the frontend and backend, leaking memory (due to the
+                # global widget registry).
+                # https://github.com/jupyter-widgets/ipywidgets/issues/1345
+                import ipywidget_embedder
+                ds = ipywidget_embedder.dependency_state(self.renderer)
+                keys = list(ds.keys())
+                for k in keys:
+                    ipywidgets.Widget.widgets[k].close()
 
-            self.renderer.close()
+                self.renderer.close()
+        except Exception:
+            pass

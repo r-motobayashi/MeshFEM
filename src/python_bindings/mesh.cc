@@ -1,5 +1,6 @@
 #include <pybind11/eigen.h>
 #include <pybind11/pybind11.h>
+#include <pybind11/numpy.h>
 #include <pybind11/stl.h>
 #include <pybind11/functional.h>
 namespace py = pybind11;
@@ -76,9 +77,28 @@ struct MeshBindingsBase {
           .def("visualizationTriangles", &getVisualizationTriangles<Mesh>)
           .def("visualizationVertices",  &getVisualizationVertices <Mesh>)
           .def("visualizationGeometry",  [](const Mesh &m, double normalCreaseAngle) { return getVisualizationGeometry(m, normalCreaseAngle); }, py::arg("normalCreaseAngle") = M_PI)
-          .def("visualizationField", [](const Mesh &m, const Eigen::VectorXd &f) { return getVisualizationField(m, f); }, "Convert a per-vertex or per-element field into a per-visualization-geometry field (called internally by MeshFEM visualization)", py::arg("perEntityField"))
-          .def("visualizationField", [](const Mesh &m, const MXNd            &f) { return getVisualizationField(m, f); }, "Convert a per-vertex or per-element field into a per-visualization-geometry field (called internally by MeshFEM visualization)", py::arg("perEntityField"))
-          .def("visualizationField", [](const Mesh &m, const Eigen::MatrixXd &f) { return getVisualizationField(m, f); }, "Convert a per-vertex or per-element field into a per-visualization-geometry field (called internally by MeshFEM visualization)", py::arg("perEntityField"))
+          .def("visualizationField", [](const Mesh &m, py::array_t<double, py::array::c_style | py::array::forcecast> f) {
+                    auto buf = f.request();
+                    if (buf.ndim == 1) {
+                        Eigen::VectorXd field(buf.shape[0]);
+                        const double *data = static_cast<const double *>(buf.ptr);
+                        for (Eigen::Index i = 0; i < field.size(); ++i)
+                            field[i] = data[i];
+                        return getVisualizationField(m, field);
+                    }
+                    if (buf.ndim == 2) {
+                        const auto rows = static_cast<Eigen::Index>(buf.shape[0]);
+                        const auto cols = static_cast<Eigen::Index>(buf.shape[1]);
+                        Eigen::MatrixXd field(rows, cols);
+                        const double *data = static_cast<const double *>(buf.ptr);
+                        for (Eigen::Index i = 0; i < rows; ++i) {
+                            for (Eigen::Index j = 0; j < cols; ++j)
+                                field(i, j) = data[i * cols + j];
+                        }
+                        return getVisualizationField(m, field);
+                    }
+                    throw std::runtime_error("Expected a 1D or 2D field array");
+              }, "Convert a per-vertex or per-element field into a per-visualization-geometry field (called internally by MeshFEM visualization)", py::arg("perEntityField"))
           .def("vertexNormals", &getAreaWeightedNormals<Mesh>, (K == 2) ? "Vertex normals (triangle area weighted)"
                                                                         : "Boundary vertex normals (triangle area weighted)")
           .def("normals", &getNormals<Mesh>, (K == 2) ? "Triangle normals"
