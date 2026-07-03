@@ -27,8 +27,10 @@ namespace py = pybind11;
 template<class Mesh>
 struct MeshBindingsBase {
     using Real = typename Mesh::Real;
-    static constexpr size_t K = Mesh::K;
-    static constexpr size_t EmbeddingDimension = Mesh::EmbeddingDimension;
+    enum : size_t {
+        K = Mesh::K,
+        EmbeddingDimension = Mesh::EmbeddingDimension
+    };
     using VNd    = Eigen::Matrix<Real, EmbeddingDimension, 1>;
     using MXNd   = Eigen::Matrix<Real, Eigen::Dynamic, EmbeddingDimension>;
     using MX3d   = Eigen::Matrix<Real, Eigen::Dynamic,     3>;
@@ -37,18 +39,52 @@ struct MeshBindingsBase {
     MeshBindingsBase() { }
     ~MeshBindingsBase() { }
 
+    static MXNd copyVertices(py::array_t<Real, py::array::c_style | py::array::forcecast> V) {
+        auto buf = V.request();
+        if (buf.ndim != 2)
+            throw std::runtime_error("Expected a 2D vertex array");
+        if ((buf.shape[1] != EmbeddingDimension) && !((EmbeddingDimension != 3) && (buf.shape[1] == 3)))
+            throw std::runtime_error("Unexpected vertex array column count");
+
+        const auto rows = static_cast<Eigen::Index>(buf.shape[0]);
+        MXNd result(rows, static_cast<Eigen::Index>(EmbeddingDimension));
+        const Real *data = static_cast<const Real *>(buf.ptr);
+        for (Eigen::Index i = 0; i < rows; ++i) {
+            for (Eigen::Index j = 0; j < static_cast<Eigen::Index>(EmbeddingDimension); ++j)
+                result(i, j) = data[i * buf.shape[1] + j];
+        }
+        return result;
+    }
+
+    static MXKp1i copyElements(py::array_t<int, py::array::c_style | py::array::forcecast> F) {
+        auto buf = F.request();
+        if (buf.ndim != 2)
+            throw std::runtime_error("Expected a 2D element array");
+        if (buf.shape[1] != K + 1)
+            throw std::runtime_error("Unexpected element array column count");
+
+        const auto rows = static_cast<Eigen::Index>(buf.shape[0]);
+        MXKp1i result(rows, static_cast<Eigen::Index>(K + 1));
+        const int *data = static_cast<const int *>(buf.ptr);
+        for (Eigen::Index i = 0; i < rows; ++i) {
+            for (Eigen::Index j = 0; j < static_cast<Eigen::Index>(K + 1); ++j)
+                result(i, j) = data[i * (K + 1) + j];
+        }
+        return result;
+    }
+
     static MeshBindingsType<Mesh> bind(py::module &/* module */, py::module &detail_module) {
         MeshBindingsType<Mesh> mb(detail_module, NameMangler<Mesh>::name().c_str());
         // WARNING: Mesh's holder type is a shared_ptr; returning a unique_ptr will lead to a dangling pointer in the current version of Pybind11
         mb.def(py::init([](       const std::string &path) { return std::shared_ptr<Mesh>(Mesh::load(path)); }), py::arg("path"))
-          .def(py::init([](const MXNd &V, const MXKp1i &F) { return std::make_shared<Mesh>(F, V);  }), py::arg("V"), py::arg("F"));
-        if (EmbeddingDimension != 3) {
-            // Also add a truncating constructor for 3D vertex arrays (if the mesh isn't embedded in 3D)
-           mb.def(py::init([](const MX3d &V, const MXKp1i &F) { return std::make_shared<Mesh>(F, V);  }), py::arg("V"), py::arg("F"));
-        }
+          .def(py::init([](py::array_t<Real, py::array::c_style | py::array::forcecast> V,
+                           py::array_t<int, py::array::c_style | py::array::forcecast> F) {
+                    return std::make_shared<Mesh>(copyElements(F), copyVertices(V));
+                }), py::arg("V"), py::arg("F"));
         mb.def("vertices", [](const Mesh& m) { return getVertices(m.vertices()); })
           .def("nodes",    [](const Mesh& m) { return    getNodes(m.nodes()); })
-          .def("setVertices", [](Mesh &m, MXNd &V) {
+          .def("setVertices", [](Mesh &m, py::array_t<Real, py::array::c_style | py::array::forcecast> pyV) {
+                  MXNd V = copyVertices(pyV);
                   const size_t nv = V.rows();
                   if ((nv != m.numVertices()) && (nv != m.numNodes())) throw std::runtime_error("Incorrect vertex count");
                   m.setNodePositions(V);
@@ -330,7 +366,29 @@ PYBIND11_MODULE(mesh, m)
             }
             return MeshFactory<double>(elements, vertices, K, degree, embeddingDimension);
         }, py::arg("path"), py::arg("degree") = 1, py::arg("embeddingDimension") = 0);
-    m.def("Mesh", [](const Eigen::MatrixXd &V, const Eigen::MatrixXi &F, size_t degree, size_t embeddingDimension) {
+    m.def("Mesh", [](py::array_t<double, py::array::c_style | py::array::forcecast> pyV,
+                     py::array_t<int, py::array::c_style | py::array::forcecast> pyF,
+                     size_t degree,
+                     size_t embeddingDimension) {
+            auto vbuf = pyV.request();
+            auto fbuf = pyF.request();
+            if (vbuf.ndim != 2) throw std::runtime_error("Expected a 2D vertex array");
+            if (fbuf.ndim != 2) throw std::runtime_error("Expected a 2D element array");
+
+            Eigen::MatrixXd V(vbuf.shape[0], vbuf.shape[1]);
+            const double *vdata = static_cast<const double *>(vbuf.ptr);
+            for (Eigen::Index i = 0; i < V.rows(); ++i) {
+                for (Eigen::Index j = 0; j < V.cols(); ++j)
+                    V(i, j) = vdata[i * vbuf.shape[1] + j];
+            }
+
+            Eigen::MatrixXi F(fbuf.shape[0], fbuf.shape[1]);
+            const int *fdata = static_cast<const int *>(fbuf.ptr);
+            for (Eigen::Index i = 0; i < F.rows(); ++i) {
+                for (Eigen::Index j = 0; j < F.cols(); ++j)
+                    F(i, j) = fdata[i * fbuf.shape[1] + j];
+            }
+
             size_t K = F.cols() - 1;
             if ((K < 2) || (K > 3)) throw std::runtime_error("Mesh must be triangle or tet.");
 

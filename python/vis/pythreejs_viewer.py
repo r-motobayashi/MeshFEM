@@ -555,7 +555,7 @@ class PythreejsViewerBase(ViewerBase):
         Add a subview highlighting a triangle or list of triangles.
         """
         if isinstance(tris, int):
-            tris = np.array([tris], dtype=np.int)
+            tris = np.array([tris], dtype=int)
         submesh = mesh_operations.removeDanglingVertices(self.mesh.vertices(), self.mesh.triangles()[tris])
         subview = TriMeshViewer(submesh, superView=self)
         subview.showPoints()
